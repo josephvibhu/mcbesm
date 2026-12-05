@@ -28,7 +28,7 @@ _apt_pkg_for_cmd() {
 check_dependencies() {
     local cmds=("$@")
     if [ ${#cmds[@]} -eq 0 ]; then
-        cmds=(screen curl unzip file tar awk sed grep column)
+        cmds=("$(_session_tool)" curl unzip file tar awk sed grep column)
     fi
 
     local missing=()
@@ -63,16 +63,99 @@ is_valid_world_name() {
     [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" != *"/"* ]]
 }
 
+_resolve_session_backend() {
+    case "${SESSION_BACKEND:-auto}" in
+        tmux)   printf 'tmux' ;;
+        screen) printf 'screen' ;;
+        *)
+            if [ -n "${SNAP_USER_COMMON:-}" ]; then
+                printf 'tmux'
+            elif command -v screen >/dev/null 2>&1; then
+                printf 'screen'
+            elif command -v tmux >/dev/null 2>&1; then
+                printf 'tmux'
+            else
+                printf 'screen'
+            fi
+            ;;
+    esac
+}
+
+_session_tool() {
+    _resolve_session_backend
+}
+
 is_running() {
     local name="$1"
-    screen -ls 2>/dev/null | awk -v target="mc_${name}" '
-        $0 !~ /\(Dead/ && $1 ~ /^[0-9]+\./ {
-            sess = $1
-            sub(/^[0-9]+\./, "", sess)
-            if (sess == target) { found = 1; exit }
-        }
-        END { exit(found ? 0 : 1) }
-    '
+    if [ "$(_resolve_session_backend)" = "tmux" ]; then
+        tmux -S "$TMUX_SOCKET" has-session -t "=mc_${name}" 2>/dev/null
+    else
+        screen -ls 2>/dev/null | awk -v target="mc_${name}" '
+            $0 !~ /\(Dead/ && $1 ~ /^[0-9]+\./ {
+                sess = $1
+                sub(/^[0-9]+\./, "", sess)
+                if (sess == target) { found = 1; exit }
+            }
+            END { exit(found ? 0 : 1) }
+        '
+    fi
+}
+
+_sess_start() {
+    local name="$1"
+    local inst_dir="$2"
+    if [ "$(_resolve_session_backend)" = "tmux" ]; then
+        (
+            cd "$inst_dir" || exit 1
+            tmux -S "$TMUX_SOCKET" new-session -d -s "mc_$name" \
+                "export LD_LIBRARY_PATH=. && exec ./bedrock_server"
+        )
+    else
+        (
+            cd "$inst_dir" || exit 1
+            screen -dmS "mc_$name" bash -c 'export LD_LIBRARY_PATH=. && exec ./bedrock_server'
+        )
+    fi
+}
+
+_sess_send() {
+    local name="$1"
+    local cmd="$2"
+    if [ "$(_resolve_session_backend)" = "tmux" ]; then
+        tmux -S "$TMUX_SOCKET" send-keys -t "=mc_${name}:" "$cmd" Enter
+    else
+        screen -S "mc_$name" -X stuff "${cmd}$(printf '\r')"
+    fi
+}
+
+_sess_kill() {
+    local name="$1"
+    if [ "$(_resolve_session_backend)" = "tmux" ]; then
+        tmux -S "$TMUX_SOCKET" kill-session -t "=mc_$name"
+    else
+        screen -S "mc_$name" -X quit
+    fi
+}
+
+_sess_attach() {
+    local name="$1"
+    if [ "$(_resolve_session_backend)" = "tmux" ]; then
+        printf '%b%bIMPORTANT:%b Press %bCtrl+B%b then %bD%b to detach.\n' "$YELLOW" "$BOLD" "$NC" "$CYAN" "$NC" "$CYAN" "$NC"
+        printf 'Do %bNOT%b press Ctrl+C or you will terminate the server!\n' "$RED" "$NC"
+        [ -t 0 ] && sleep 1
+        tmux -S "$TMUX_SOCKET" attach-session -t "=mc_$name"
+    else
+        printf '%b%bIMPORTANT:%b Press %bCtrl+A%b then %bD%b to detach.\n' "$YELLOW" "$BOLD" "$NC" "$CYAN" "$NC" "$CYAN" "$NC"
+        printf 'Do %bNOT%b press Ctrl+C or you will terminate the server!\n' "$RED" "$NC"
+        [ -t 0 ] && sleep 1
+        screen -r "mc_$name"
+    fi
+}
+
+_sess_cleanup() {
+    if [ "$(_resolve_session_backend)" = "screen" ]; then
+        screen -wipe >/dev/null 2>&1 || true
+    fi
 }
 
 get_property() {
@@ -275,13 +358,10 @@ _mc_launch_screen() {
     fi
 
     info_msg "Launching '$instance_name' with world '$selected_world'..."
-    (
-        cd "$inst_dir" || exit 1
-        screen -dmS "mc_$instance_name" bash -c 'export LD_LIBRARY_PATH=. && exec ./bedrock_server'
-    ) || {
-        error_msg "Failed to launch screen session for '$instance_name'."
+    if ! _sess_start "$instance_name" "$inst_dir"; then
+        error_msg "Failed to launch session for '$instance_name'."
         return 1
-    }
+    fi
 
     success_msg "Server is live! Use 'mcbesm console $instance_name' to view."
 }
@@ -379,7 +459,7 @@ mc_start() {
         return 1
     fi
 
-    check_dependencies screen awk || return 1
+    check_dependencies "$(_session_tool)" awk || return 1
 
     local inst_dir="$INSTANCES_DIR/$instance_name"
     local worlds_dir="$inst_dir/worlds"
@@ -449,23 +529,22 @@ mc_stop() {
         return 1
     fi
 
-    check_dependencies screen awk || return 1
+    check_dependencies "$(_session_tool)" awk || return 1
 
     if ! is_running "$name"; then
         error_msg "Server '$name' is not running."
         return 1
     fi
 
-    local session="mc_$name"
     if [ "$flag" = "--force" ]; then
         warn_msg "Force-stopping '$name'..."
-        screen -S "$session" -X quit
+        _sess_kill "$name"
         success_msg "Server '$name' force-stopped."
         return 0
     fi
 
     info_msg "Stopping '$name'..."
-    screen -S "$session" -X stuff "stop$(printf '\r')"
+    _sess_send "$name" "stop"
 
     local elapsed=0
     local timeout="${STOP_TIMEOUT:-30}"
@@ -527,7 +606,7 @@ mc_console() {
         return 1
     fi
 
-    check_dependencies screen awk || return 1
+    check_dependencies "$(_session_tool)" awk || return 1
 
     if ! is_running "$name"; then
         error_msg "Server '$name' is not currently running."
@@ -535,16 +614,13 @@ mc_console() {
     fi
 
     info_msg "Attaching to '$name' console..."
-    printf '%b%bIMPORTANT:%b Press %bCtrl+A%b then %bD%b to detach.\n' "$YELLOW" "$BOLD" "$NC" "$CYAN" "$NC" "$CYAN" "$NC"
-    printf 'Do %bNOT%b press Ctrl+C or you will terminate the server!\n' "$RED" "$NC"
-    [ -t 0 ] && sleep 1
-    screen -r "mc_$name"
+    _sess_attach "$name"
 }
 
 # --- Function: Advanced Status Dashboard ---
 mc_status() {
-    check_dependencies screen awk || return 1
-    screen -wipe >/dev/null 2>&1 || true
+    check_dependencies "$(_session_tool)" awk || return 1
+    _sess_cleanup
 
     local local_ip="127.0.0.1"
     if command -v hostname >/dev/null 2>&1; then
@@ -1052,7 +1128,7 @@ mc_backup() {
     if is_running "$instance"; then
         was_running=1
         info_msg "Pausing world saves on '$instance' for consistent backup..."
-        screen -S "mc_$instance" -X stuff "save hold$(printf '\r')"
+        _sess_send "$instance" "save hold"
         sleep 1
     fi
 
@@ -1061,7 +1137,7 @@ mc_backup() {
     tar -czf "$archive" -C "$inst_dir" "${items[@]}" || rc=$?
 
     if [ "$was_running" -eq 1 ]; then
-        screen -S "mc_$instance" -X stuff "save resume$(printf '\r')"
+        _sess_send "$instance" "save resume"
     fi
 
     if [ "$rc" -ne 0 ]; then
@@ -1131,7 +1207,9 @@ mc_doctor() {
     info_msg "Checking MCBESM runtime environment..."
     draw_hr
 
-    local required=(screen curl unzip file tar awk sed grep column)
+    local backend
+    backend="$(_session_tool)"
+    local required=("$backend" curl unzip file tar awk sed grep column)
     local optional=(unrar ss hostname)
     local missing_pkgs=()
     local cmd pkg
@@ -1163,7 +1241,10 @@ mc_doctor() {
     draw_hr
     info_msg "App root: $APP_ROOT"
     info_msg "Data dir: $DATA_DIR"
-    if [ -n "${SCREENDIR:-}" ]; then
+    info_msg "Session backend: $backend"
+    if [ "$backend" = "tmux" ]; then
+        info_msg "Tmux socket: $TMUX_SOCKET"
+    elif [ -n "${SCREENDIR:-}" ]; then
         info_msg "Screen dir: $SCREENDIR"
     fi
     if [ ${#missing_pkgs[@]} -gt 0 ]; then

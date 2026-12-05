@@ -194,7 +194,66 @@ cat > "$MOCK_BIN/hostname" <<'EOF'
 echo "192.168.1.50"
 EOF
 
-chmod +x "$MOCK_BIN/screen" "$MOCK_BIN/curl" "$MOCK_BIN/ss" "$MOCK_BIN/hostname"
+cat > "$MOCK_BIN/tmux" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p "$MOCK_SCREENS"
+
+# Strip optional -S <socket>
+if [ "${1:-}" = "-S" ]; then
+    shift 2
+fi
+
+sub="${1:-}"
+shift || true
+case "$sub" in
+    new-session)
+        # -d -s <sess> <cmd>
+        sess=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                -s) sess="$2"; shift 2 ;;
+                -d) shift ;;
+                *) shift ;;
+            esac
+        done
+        echo "5252" > "$MOCK_SCREENS/${sess}.tmux"
+        exit 0
+        ;;
+    has-session)
+        sess="${2#=}"
+        [ -f "$MOCK_SCREENS/${sess}.tmux" ] && exit 0
+        exit 1
+        ;;
+    send-keys)
+        sess="${2#=}"
+        sess="${sess%:}"
+        payload="${3:-}"
+        [ -f "$MOCK_SCREENS/${sess}.tmux" ] || exit 1
+        printf '%s\n' "$payload" >> "$MOCK_SCREENS/${sess}.tmux.keys"
+        if [[ "$payload" == stop* ]]; then
+            rm -f "$MOCK_SCREENS/${sess}.tmux"
+        fi
+        exit 0
+        ;;
+    kill-session)
+        sess="${2#=}"
+        rm -f "$MOCK_SCREENS/${sess}.tmux"
+        exit 0
+        ;;
+    attach-session)
+        sess="${2#=}"
+        if [ -f "$MOCK_SCREENS/${sess}.tmux" ]; then
+            echo "TMUX_ATTACHED:$sess"
+            exit 0
+        fi
+        exit 1
+        ;;
+esac
+exit 1
+EOF
+
+chmod +x "$MOCK_BIN/screen" "$MOCK_BIN/tmux" "$MOCK_BIN/curl" "$MOCK_BIN/ss" "$MOCK_BIN/hostname"
 
 # --- Test Assertion Helpers ---
 pass() {
@@ -444,22 +503,30 @@ else
     pass "delete rejects nonexistent instance"
 fi
 
-# 13. Snap environment simulation (SNAP_USER_COMMON + SCREENDIR isolation)
+# 13. Snap environment simulation (SNAP_USER_COMMON + tmux backend isolation)
 snap_common="$TMP_WORK/snap_common"
 mkdir -p "$snap_common"
-snap_doctor="$(env -u MCBESM_ROOT -u MCBESM_DATA_DIR -u SCREENDIR SNAP_USER_COMMON="$snap_common" "$CLI" doctor)"
+snap_doctor="$(env -u MCBESM_ROOT -u MCBESM_DATA_DIR -u SCREENDIR -u MCBESM_SESSION_BACKEND SNAP_USER_COMMON="$snap_common" "$CLI" doctor)"
 assert_contains "$snap_doctor" "Data dir: $snap_common" "Snap mode resolves DATA_DIR to SNAP_USER_COMMON"
-assert_contains "$snap_doctor" "Screen dir: $snap_common/.screen" "Snap mode redirects SCREENDIR to SNAP_USER_COMMON/.screen"
-if [ -d "$snap_common/.screen" ]; then
-    pass "Snap mode creates .screen socket directory"
-else
-    fail "Snap mode did not create .screen directory"
-fi
-env -u MCBESM_ROOT -u MCBESM_DATA_DIR -u SCREENDIR SNAP_USER_COMMON="$snap_common" "$CLI" pin 1.26.66.1 >/dev/null
+assert_contains "$snap_doctor" "Session backend: tmux" "Snap mode auto-selects tmux session backend"
+assert_contains "$snap_doctor" "Tmux socket: $snap_common/.tmux.sock" "Snap mode stores tmux socket inside SNAP_USER_COMMON"
+env -u MCBESM_ROOT -u MCBESM_DATA_DIR -u SCREENDIR -u MCBESM_SESSION_BACKEND SNAP_USER_COMMON="$snap_common" "$CLI" pin 1.26.66.1 >/dev/null
 if [ -f "$snap_common/version_pin.txt" ] && [ ! -f "$REPO_DIR/version_pin.txt" ]; then
     pass "Snap mode writes state to SNAP_USER_COMMON without touching app dir"
 else
     fail "Snap mode state isolation failed"
+fi
+
+# 14. Tmux backend full lifecycle test (start, console, backup, stop)
+MCBESM_SESSION_BACKEND=tmux "$CLI" start beta >/dev/null
+assert_contains "$(MCBESM_SESSION_BACKEND=tmux "$CLI" console beta)" "TMUX_ATTACHED:mc_beta" "tmux backend attaches console"
+MCBESM_SESSION_BACKEND=tmux "$CLI" backup beta >/dev/null
+assert_contains "$(cat "$MOCK_SCREENS/mc_beta.tmux.keys")" "save hold" "tmux backend sends save hold"
+MCBESM_SESSION_BACKEND=tmux "$CLI" stop beta >/dev/null
+if MCBESM_SESSION_BACKEND=tmux "$CLI" console beta >/dev/null 2>&1; then
+    fail "tmux backend stop should terminate session"
+else
+    pass "tmux backend stop terminates session"
 fi
 
 printf '\n=== Summary: %d passed, %d failed ===\n' "$PASS_COUNT" "$FAIL_COUNT"

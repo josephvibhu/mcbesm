@@ -46,7 +46,7 @@ parts:
       install -Dm644 lib/ui.sh "$CRAFT_PART_INSTALL/lib/ui.sh"
       install -Dm644 templates/server.properties "$CRAFT_PART_INSTALL/templates/server.properties"
     stage-packages:
-      - screen
+      - tmux
       - curl
       - unzip
       - file
