@@ -1,0 +1,58 @@
+name: mcbesm
+base: core24
+adopt-info: mcbesm
+summary: Minecraft Bedrock Edition Server Manager CLI
+description: |
+  MCBESM is a modular Bash CLI for deploying, managing, configuring,
+  backing up, and upgrading multiple Minecraft Bedrock Edition dedicated
+  server instances on Ubuntu Linux.
+
+  Features include multi-instance GNU Screen orchestration, smart +2 port
+  allocation (TCP/UDP NetherNet & RakNet), Mojang API downloads with version
+  pinning, .mcworld/.zip world imports, and live-safe tar.gz backups.
+
+  Note: MCBESM downloads the official Linux Bedrock Dedicated Server binary
+  on demand into ~/snap/mcbesm/common/.cache when you run 'mcbesm create'.
+grade: stable
+confinement: strict
+source-code: https://github.com/josephvibhu/mcbesm
+issues: https://github.com/josephvibhu/mcbesm/issues
+
+platforms:
+  amd64:
+
+apps:
+  mcbesm:
+    command: bin/mcbesm
+    environment:
+      PATH: "$SNAP/usr/sbin:$SNAP/usr/bin:$SNAP/sbin:$SNAP/bin:$PATH"
+      TERMINFO: "$SNAP/usr/share/terminfo"
+    plugs:
+      - network
+      - network-bind
+      - home
+
+parts:
+  mcbesm:
+    plugin: nil
+    source: .
+    override-build: |
+      ver="$(git describe --tags --always 2>/dev/null | sed 's/^v//' || true)"
+      craftctl set version="${ver:-1.0.0}"
+
+      install -Dm755 bin/mcbesm "$CRAFT_PART_INSTALL/bin/mcbesm"
+      install -Dm644 config/mcbesm.conf "$CRAFT_PART_INSTALL/config/mcbesm.conf"
+      install -Dm644 lib/core.sh "$CRAFT_PART_INSTALL/lib/core.sh"
+      install -Dm644 lib/ui.sh "$CRAFT_PART_INSTALL/lib/ui.sh"
+      install -Dm644 templates/server.properties "$CRAFT_PART_INSTALL/templates/server.properties"
+    stage-packages:
+      - screen
+      - curl
+      - unzip
+      - file
+      - tar
+      - gawk
+      - bsdextrautils
+      - iproute2
+      - ca-certificates
+      - ncurses-base

@@ -1,13 +1,18 @@
-# Ignore the Minecraft server binaries (The big stuff)
+# Ignore Minecraft server binaries (large downloads)
 .cache/
 *.zip
+*.tar.gz
 
-# Ignore the actual server world data (The personal stuff)
+# Ignore server world data, backups, and runtime state
 instances/
+backups/
+version_installed.txt
+version_pin.txt
 
 # Ignore temporary API files
 version.json
 
-# Ignore system-specific files
+# Ignore system-specific files and build artifacts
 .DS_Store
 *.log
+*.snap

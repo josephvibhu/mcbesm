@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install runtime and test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck screen curl unzip zip file tar bsdextrautils
+
+      - name: Syntax check (bash -n)
+        run: |
+          bash -n bin/mcbesm lib/ui.sh lib/core.sh config/mcbesm.conf install.sh tests/test_mcbesm.sh
+
+      - name: Lint with ShellCheck
+        run: |
+          shellcheck -x bin/mcbesm lib/ui.sh lib/core.sh config/mcbesm.conf install.sh tests/test_mcbesm.sh
+
+      - name: Run automated test suite
+        run: |
+          bash tests/test_mcbesm.sh

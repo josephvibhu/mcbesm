@@ -1,0 +1,64 @@
+name: Snap Build & Publish
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      release_channel:
+        description: 'Snap Store release channel (or "none" to build artifact only)'
+        required: true
+        default: 'edge'
+        type: choice
+        options:
+          - none
+          - edge
+          - beta
+          - candidate
+          - stable
+
+jobs:
+  build-snap:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Build Snap package
+        id: snapcraft
+        uses: snapcore/action-build@v1
+
+      - name: Upload Snap artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcbesm-snap
+          path: ${{ steps.snapcraft.outputs.snap }}
+
+      - name: Determine release channel
+        id: channel
+        if: github.event_name != 'pull_request'
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.release_channel }}" >> "$GITHUB_OUTPUT"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "name=stable" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=edge" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to Snap Store
+        if: |
+          github.event_name != 'pull_request' &&
+          steps.channel.outputs.name != 'none' &&
+          secrets.SNAPCRAFT_STORE_CREDENTIALS != ''
+        uses: snapcore/action-publish@v1
+        env:
+          SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
+        with:
+          snap: ${{ steps.snapcraft.outputs.snap }}
+          release: ${{ steps.channel.outputs.name }}

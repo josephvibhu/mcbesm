@@ -1,66 +1,53 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# bin/mcbesm — Main CLI entry point for MCBESM
+# shellcheck source-path=SCRIPTDIR
 
-# --- Path Configuration ---
-# Automatically find the project root regardless of where the script is called from
-CONF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "$CONF_DIR/.." && pwd)"
+_ENTRY_PATH="$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")"
+_SCRIPT_DIR="$(cd "$(dirname "$_ENTRY_PATH")" && pwd)"
+_REPO_ROOT="$(cd "$_SCRIPT_DIR/.." && pwd)"
+unset _ENTRY_PATH _SCRIPT_DIR
 
-INSTANCES_DIR="$PROJECT_ROOT/instances"
-TEMPLATES_DIR="$PROJECT_ROOT/templates"
-DOWNLOAD_CACHE="$PROJECT_ROOT/.cache"
+# shellcheck source=../config/mcbesm.conf
+source "$_REPO_ROOT/config/mcbesm.conf"
+# shellcheck source=../lib/ui.sh
+source "$_REPO_ROOT/lib/ui.sh"
+# shellcheck source=../lib/core.sh
+source "$_REPO_ROOT/lib/core.sh"
+unset _REPO_ROOT
 
-# --- Server Settings ---
-# The User-Agent is required to download from Minecraft's servers via curl
-USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36"
+mkdir -p "$INSTANCES_DIR" "$DOWNLOAD_CACHE" "$BACKUPS_DIR"
+if [ -n "${SCREENDIR:-}" ]; then
+    mkdir -p "$SCREENDIR"
+    chmod 700 "$SCREENDIR"
+fi
 
-# Create necessary directories if they don't exist
-mkdir -p "$INSTANCES_DIR" "$DOWNLOAD_CACHE"
-
-
-# Get the directory where the script lives
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-
-# Load the library files
-source "$SCRIPT_DIR/../lib/ui.sh"
-source "$SCRIPT_DIR/../lib/core.sh"
-
-# Argument Parsing
-COMMAND=$1
-WORLD_NAME=$2
+COMMAND="${1:-help}"
+[ $# -gt 0 ] && shift
 
 case "$COMMAND" in
-    create)
-        # Arguments: Instance Name ($2), Port ($3), Version ($4)
-        mc_create "$WORLD_NAME" "$3" "$4"
-        ;;
-    start)
-        # Now triggers the interactive world selector inside core.sh
-        mc_start "$WORLD_NAME"
-        ;;
-    stop)
-        mc_stop "$WORLD_NAME"
-        ;;
-    status)
-        mc_status
-        ;;
-    worlds)
-        # New: List all save-files inside a specific instance
-        mc_list_worlds "$WORLD_NAME"
-        ;;
-    import)
-        # Order: Instance ($2), Path ($3), New Name ($4)
-        mc_import "$2" "$3" "$4"
-        ;;
-    config)
-        mc_config "$WORLD_NAME" "$3" "$4"
-        ;;
-    console)
-        mc_console "$WORLD_NAME"
-        ;;
-    delete)
-        mc_delete "$WORLD_NAME"
-        ;;
-    help|*)
+    create)   mc_create "$@" ;;
+    start)    mc_start "$@" ;;
+    stop)     mc_stop "$@" ;;
+    restart)  mc_restart "$@" ;;
+    status)   mc_status "$@" ;;
+    worlds)   mc_list_worlds "$@" ;;
+    import)   mc_import "$@" ;;
+    config)   mc_config "$@" ;;
+    console)  mc_console "$@" ;;
+    delete)   mc_delete "$@" ;;
+    versions) mc_versions "$@" ;;
+    pin)      mc_pin "$@" ;;
+    update)   mc_update "$@" ;;
+    backup)   mc_backup "$@" ;;
+    restore)  mc_restore "$@" ;;
+    doctor)   mc_doctor "$@" ;;
+    help|-h|--help)
         print_usage
+        exit 0
+        ;;
+    *)
+        error_msg "Unknown command: '$COMMAND'"
+        print_usage
+        exit 1
         ;;
 esac
