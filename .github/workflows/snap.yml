@@ -42,7 +42,15 @@ jobs:
       - name: Determine release channel
         id: channel
         if: github.event_name != 'pull_request'
+        env:
+          SNAP_CREDS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         run: |
+          if [ -z "$SNAP_CREDS" ]; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "name=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "name=${{ inputs.release_channel }}" >> "$GITHUB_OUTPUT"
           elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
@@ -52,10 +60,7 @@ jobs:
           fi
 
       - name: Publish to Snap Store
-        if: |
-          github.event_name != 'pull_request' &&
-          steps.channel.outputs.name != 'none' &&
-          secrets.SNAPCRAFT_STORE_CREDENTIALS != ''
+        if: github.event_name != 'pull_request' && steps.channel.outputs.publish == 'true' && steps.channel.outputs.name != 'none'
         uses: snapcore/action-publish@v1
         env:
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
